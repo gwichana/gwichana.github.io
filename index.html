@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="이름을 적고 대포를 쏘면 그중 하나가 무작위로 나오는 이름 뽑기">
+<meta name="theme-color" content="#4a7ac3">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%23ef476f'/%3E%3Ccircle cx='23' cy='22' r='8' fill='%23fff' opacity='.6'/%3E%3C/svg%3E">
+<title>대포 이름 뽑기</title>
+<style>
+  /* 한 화면짜리 게임: 하늘 캔버스 위에 버튼과 기록 칸을 띄움 */
+  :root {
+    --sky: #88b1e2;
+    --panel: rgba(255, 255, 255, 0.86);
+    --panel-fg: #1f2328;
+    --muted: #5b6470;
+    --line: #1f2328;
+    --accent: #f6d25c;
+    --accent-ink: #1f2328;
+    --primary: #3062cf;
+    --on-primary: #ffffff;
+    --err: #d1242f;
+    --input-bg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --panel: rgba(28, 31, 38, 0.9);
+      --panel-fg: #eef1f5;
+      --muted: #a4adba;
+      --line: #eef1f5;
+      --input-bg: #15171c;
+      --err: #ff7b72;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --panel: rgba(28, 31, 38, 0.9);
+    --panel-fg: #eef1f5;
+    --muted: #a4adba;
+    --line: #eef1f5;
+    --input-bg: #15171c;
+    --err: #ff7b72;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--sky);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    font-size: 16px;
+    color: var(--panel-fg);
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  button { font: inherit; cursor: pointer; }
+
+  /* 위쪽 도구 버튼 */
+  .tools {
+    position: fixed;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    display: flex; flex-wrap: wrap; gap: 8px;
+    max-width: calc(100% - 32px);
+  }
+  .tools button {
+    padding: 8px 12px;
+    border: 2px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--panel-fg);
+    font-size: 15px; font-weight: 700;
+  }
+
+  /* 발사 버튼 (대포 몸통 가운데에 놓임. 위치와 크기는 스크립트의 placeFire가 정함) */
+  #fire {
+    position: fixed; left: 0; top: 0;
+    width: 96px; height: 96px; padding: 0;
+    border: 3px solid var(--accent-ink); border-radius: 50%;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 24px; font-weight: 900; line-height: 1;
+    box-shadow: 0 5px 0 var(--accent-ink);
+    transition: transform .05s, box-shadow .05s;
+  }
+  #fire:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--accent-ink); }
+
+  /* 나온 이름 기록 */
+  #log {
+    position: fixed;
+    top: calc(16px + env(safe-area-inset-top, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    width: 220px; max-height: calc(100% - 170px);
+    display: flex; flex-direction: column;
+    background: var(--panel);
+    border: 2px solid var(--line); border-radius: 16px;
+  }
+  #log h3 { margin: 0; padding: 12px 16px 8px; font-size: 18px; text-align: center; }
+  #logList { margin: 0; padding: 0 16px 12px; list-style: none; overflow-y: auto; }
+  #logList li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--muted); font-size: 18px; }
+  #logList li span:first-child { color: var(--muted); }
+  #logList li:first-child { font-weight: 800; }
+  @media (max-width: 700px) { #log { display: none; } }
+
+  /* 알림 */
+  #toast {
+    position: fixed; left: 50%;
+    top: calc(120px + env(safe-area-inset-top, 0px));
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    padding: 10px 18px; border-radius: 12px;
+    background: var(--panel); border: 2px solid var(--line);
+    font-weight: 700; text-align: center;
+    opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  #toast.show { opacity: 1; }
+
+  /* 설정 창 */
+  .overlay {
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    padding:
+      calc(16px + env(safe-area-inset-top, 0px))
+      calc(16px + env(safe-area-inset-right, 0px))
+      calc(16px + env(safe-area-inset-bottom, 0px))
+      calc(16px + env(safe-area-inset-left, 0px));
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .overlay[hidden] { display: none; }
+  .card {
+    width: 100%; max-width: 440px;
+    padding: 24px;
+    border-radius: 18px;
+    background: var(--panel);
+    backdrop-filter: blur(6px);
+    border: 2px solid var(--line);
+  }
+  .card h2 { margin: 0 0 16px; font-size: 24px; }
+  .card .lbl { display: block; font-weight: 800; font-size: 17px; }
+  .card .help { margin: 4px 0 8px; font-size: 14px; color: var(--muted); }
+  .card textarea {
+    width: 100%; padding: 10px;
+    border: 2px solid var(--muted); border-radius: 10px;
+    background: var(--input-bg); color: var(--panel-fg);
+    font: inherit; font-size: 18px; resize: vertical;
+  }
+  .card .row { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; font-size: 17px; font-weight: 700; }
+  .card .row input { width: 20px; height: 20px; }
+  .card .err { margin: 8px 0 0; color: var(--err); font-size: 14px; font-weight: 700; }
+  .card .primary {
+    width: 100%; margin-top: 16px; padding: 12px;
+    border: 0; border-radius: 12px;
+    background: var(--primary); color: var(--on-primary);
+    font-size: 18px; font-weight: 800;
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div class="tools">
+  <button id="btnSetup" type="button">⚙ 이름 바꾸기</button>
+  <button id="btnReset" type="button">↺ 다시</button>
+  <button id="btnFull" type="button">⛶ 전체화면</button>
+  <button id="btnSound" type="button">🔊 소리 켬</button>
+</div>
+
+<aside id="log">
+  <h3>나온 이름 <span id="cnt"></span></h3>
+  <ol id="logList"></ol>
+</aside>
+
+<button id="fire" type="button">발사!</button>
+<div id="toast" role="status"></div>
+
+<div id="setup" class="overlay">
+  <form id="setupForm" class="card">
+    <h2>대포 이름 뽑기</h2>
+    <label for="names" class="lbl">이름 목록</label>
+    <p class="help">쉼표(,)나 줄바꿈으로 나눠서 적어 주세요</p>
+    <textarea id="names" rows="5"></textarea>
+    <label class="row"><input type="checkbox" id="repeat" checked> 같은 이름 다시 나오기</label>
+    <p id="err" class="err" hidden>뽑을 이름을 1개 이상 적어 주세요</p>
+    <button type="submit" class="primary">시작하기</button>
+  </form>
+</div>
+
+<script>
+'use strict';
+document.documentElement.lang = 'ko';
+
+/* ================= 설정값 (원하면 바꾸세요) ================= */
+var DEFAULT_NAMES = '수박, 참외, 사과, 바나나, 옥수수';
+var FLIGHT_MS = 950;          // 공이 날아오는 시간(밀리초)
+var BALL_COLORS = [           // [밝은 색, 어두운 색]
+  ['#e8728b', '#9a1a3e'],
+  ['#f1b55e', '#b16116'],
+  ['#55d49d', '#187557'],
+  ['#60bfef', '#195b7e'],
+  ['#af8feb', '#553392'],
+  ['#f8e07e', '#aa861b']
+];
+var STORE_KEY = 'cannon-picker-v1';
+var REDUCED = false;          // 움직임 줄이기 설정을 켠 기기
+try { REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+
+/* ================= 이름 읽기 ================= */
+// 마침표(.) 앞에 적은 이름만 뽑기 후보가 되고, 마침표 뒤의 이름은 후보에서 빠집니다.
+function parseNames(text) {
+  var cut = text.search(/[.。]/);
+  var main = cut === -1 ? text : text.slice(0, cut);
+  var rest = cut === -1 ? '' : text.slice(cut + 1);
+  var split = function (s) {
+    return s.split(/[,，、\n]/).map(function (x) { return x.trim(); }).filter(function (x) { return x !== ''; });
+  };
+  var excluded = split(rest.replace(/[.。]/g, ','));
+  return split(main).filter(function (n) { return excluded.indexOf(n) === -1; });
+}
+
+// 모든 순서가 같은 확률로 나오게 섞기
+function shuffle(arr) {
+  var a = arr.slice();
+  for (var i = a.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+
+/* ================= 상태 ================= */
+var names = [];
+var queue = [];
+var allowRepeat = true;
+var count = 0;
+var soundOn = true;
+
+var $ = function (id) { return document.getElementById(id); };
+var setupEl = $('setup');
+
+function loadSaved() {
+  try {
+    var s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (s && typeof s.text === 'string') {
+      $('names').value = s.text;
+      $('repeat').checked = s.repeat !== false;
+      return;
+    }
+  } catch (e) {}
+  $('names').value = DEFAULT_NAMES;
+}
+function save() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ text: $('names').value, repeat: $('repeat').checked }));
+  } catch (e) {}
+}
+
+function openSetup() {
+  setupEl.hidden = false;
+  $('names').focus();
+}
+
+$('setupForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var list = parseNames($('names').value);
+  if (list.length < 1) { $('err').hidden = false; return; }
+  $('err').hidden = true;
+  names = list;
+  allowRepeat = $('repeat').checked;
+  save();
+  resetDraw();
+  setupEl.hidden = true;
+});
+
+function resetDraw() {
+  queue = shuffle(names);
+  count = 0;
+  shot = null;
+  $('logList').innerHTML = '';
+  $('cnt').textContent = '';
+}
+
+function pick() {
+  if (allowRepeat) return names[Math.floor(Math.random() * names.length)];
+  return queue.length ? queue.pop() : null;
+}
+
+function addLog(n, name) {
+  var li = document.createElement('li');
+  var a = document.createElement('span'); a.textContent = n + '번째';
+  var b = document.createElement('span'); b.textContent = name;
+  li.appendChild(a); li.appendChild(b);
+  $('logList').insertBefore(li, $('logList').firstChild);
+  $('cnt').textContent = '(' + n + ')';
+}
+
+var toastTimer = 0;
+function toast(msg) {
+  var t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2500);
+}
+
+/* ================= 소리 (파일 없이 직접 만듦) ================= */
+var actx = null;
+function boom() {
+  if (!soundOn) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    var t = actx.currentTime;
+    var len = Math.floor(actx.sampleRate * 0.6);
+    var buf = actx.createBuffer(1, len, actx.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+    var src = actx.createBufferSource(); src.buffer = buf;
+    var lp = actx.createBiquadFilter(); lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, t); lp.frequency.exponentialRampToValueAtTime(120, t + 0.5);
+    var g = actx.createGain();
+    g.gain.setValueAtTime(0.8, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+    src.connect(lp); lp.connect(g); g.connect(actx.destination); src.start(t);
+
+    var o = actx.createOscillator(); var og = actx.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.35);
+    og.gain.setValueAtTime(0.6, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+    o.connect(og); og.connect(actx.destination); o.start(t); o.stop(t + 0.45);
+  } catch (e) {}
+}
+
+/* ================= 그림 그리기 ================= */
+var cv = $('scene');
+var ctx = cv.getContext('2d');
+var W = 0, H = 0, K = 1;
+var OX = 0, OY = 0;                           // 캔버스의 화면 속 위치
+var U = 1;                                    // 대포 크기 단위
+var recoil = 0;                               // 발사할 때 대포가 움찔하는 정도
+var fireBtn = $('fire'), fireBox = '';
+
+// 캔버스가 실제로 차지한 크기에 맞춰 그림 (휴대폰 위아래 여백 포함)
+function resize() {
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var rect = cv.getBoundingClientRect();
+  W = Math.max(1, rect.width); H = Math.max(1, rect.height);
+  OX = rect.left; OY = rect.top;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  K = Math.max(0.6, Math.min(1.4, Math.min(W, H) / 700));
+  // 대포 크기: 화면 높이의 약 43%, 너비의 약 46%까지
+  U = Math.max(0.5, Math.min(3, H / 500, W / 235));
+  placeFire();
+}
+window.addEventListener('resize', resize);
+resize();
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp01(t) { return Math.max(0, Math.min(1, t)); }
+function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+function easeOutBack(t) { var c1 = 1.5, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawSky() {
+  var g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#4a7ac3');
+  g.addColorStop(0.7, '#afccec');
+  g.addColorStop(1, '#e5f1fc');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawHills() {
+  ctx.fillStyle = '#86be6c';
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.70);
+  ctx.bezierCurveTo(W * 0.22, H * 0.58, W * 0.42, H * 0.76, W * 0.62, H * 0.67);
+  ctx.bezierCurveTo(W * 0.80, H * 0.59, W * 0.92, H * 0.66, W, H * 0.63);
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+
+  ctx.fillStyle = '#63a353';
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.84);
+  ctx.bezierCurveTo(W * 0.30, H * 0.76, W * 0.62, H * 0.92, W, H * 0.80);
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath(); ctx.fill();
+}
+
+// 대포 위치 계산 (U = 대포 크기 단위)
+var INK = '#1d2330';                          // 테두리 색
+function cannon() {
+  var gy = H - 16 * U;                        // 땅 높이
+  var r0 = 54 * U, r1 = 40 * U;               // 포신 아래쪽, 위쪽 반 너비
+  var bot = gy - 2 * U - r0 + recoil * 0.3;   // 포신 아래 둥근 부분의 중심
+  var top = bot - 125 * U + recoil * 0.7;     // 포신 위 끝
+  return {
+    px: W / 2, gy: gy, r0: r0, r1: r1, bot: bot, top: top,
+    by: bot + (top - bot) * 0.26,             // 발사 버튼 가운데 높이
+    mx: W / 2, my: top - 18 * U               // 포구 (공이 나오는 곳)
+  };
+}
+
+// 발사 버튼을 대포 몸통 한가운데에 놓기 (대포가 움찔하면 버튼도 같이 움직임)
+function placeFire() {
+  var c = cannon();
+  var size = Math.round(Math.max(52, Math.min(128, 64 * U)));
+  var x = Math.round(OX + c.px - size / 2), y = Math.round(OY + c.by - size / 2);
+  var box = x + ',' + y + ',' + size;
+  if (box === fireBox) return;
+  fireBox = box;
+  fireBtn.style.left = x + 'px';
+  fireBtn.style.top = y + 'px';
+  fireBtn.style.width = size + 'px';
+  fireBtn.style.height = size + 'px';
+  fireBtn.style.fontSize = Math.round(size / 4) + 'px';
+}
+
+function drawCannon() {
+  var c = cannon();
+  // 그림자
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.beginPath(); ctx.ellipse(c.px, c.gy, 72 * U, 9 * U, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.lineWidth = 4 * U;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = INK;
+
+  // 포신 (위로 갈수록 조금 좁아지고, 아래는 둥근 모양)
+  ctx.beginPath();
+  ctx.moveTo(c.px - c.r1, c.top);
+  ctx.lineTo(c.px + c.r1, c.top);
+  ctx.lineTo(c.px + c.r0, c.bot);
+  ctx.arc(c.px, c.bot, c.r0, 0, Math.PI);
+  ctx.closePath();
+  ctx.fillStyle = '#4d586f';
+  ctx.fill(); ctx.stroke();
+
+  // 반짝이는 줄 (왼쪽 가장자리를 따라, 발사 버튼에 가리지 않게)
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 9 * U;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(c.px - c.r1 + 7 * U, c.top + 16 * U);
+  ctx.lineTo(c.px - c.r0 + 7 * U, c.bot);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4 * U;
+
+  // 포구
+  var mw = c.r1 + 8 * U;
+  roundRect(c.px - mw, c.top - 18 * U, mw * 2, 24 * U, 9 * U);
+  ctx.fillStyle = '#606b84';
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.beginPath(); ctx.ellipse(c.px, c.top - 18 * U, c.r1 * 0.75, 6 * U, 0, 0, Math.PI * 2); ctx.fill();
+}
+
+// 연기와 불꽃
+var smoke = [];
+var flash = 0;
+function spawnSmoke() {
+  var c = cannon();
+  for (var i = 0; i < 16; i++) {
+    smoke.push({
+      x: c.mx, y: c.my,
+      vx: (Math.random() - 0.5) * 180 * U,
+      vy: -(Math.random() * 110 + 30) * U,
+      r: (8 + Math.random() * 10) * U,
+      life: 0, max: 0.8 + Math.random() * 0.6
+    });
+  }
+}
+function drawSmoke(dt) {
+  for (var i = smoke.length - 1; i >= 0; i--) {
+    var p = smoke[i];
+    p.life += dt;
+    if (p.life >= p.max) { smoke.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vx *= 0.96; p.r += 34 * U * dt;
+    ctx.fillStyle = 'rgba(235,235,235,' + (0.65 * (1 - p.life / p.max)) + ')';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  if (flash > 0) {
+    var c = cannon();
+    var fr = 36 * U * (flash / 0.12);
+    var fg = ctx.createRadialGradient(c.mx, c.my, 0, c.mx, c.my, fr);
+    fg.addColorStop(0, 'rgba(254,254,210,1)');
+    fg.addColorStop(0.5, 'rgba(240,172,68,0.9)');
+    fg.addColorStop(1, 'rgba(228,96,24,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(c.mx, c.my, fr, 0, Math.PI * 2); ctx.fill();
+    flash -= dt;
+  }
+}
+
+// 이름이 적힌 공
+var shot = null;
+var lastColor = -1;
+function drawBall(now) {
+  if (!shot) return;
+  var p = clamp01((now - shot.start) / FLIGHT_MS);
+  var e = easeOutCubic(p);
+  var c = cannon();
+  var R = Math.min(W, H) * 0.18;
+  var targetY = H * 0.35;
+  var r = lerp(14 * U, R, e);
+  var x = lerp(c.mx, W / 2, e);
+  var y = lerp(c.my, targetY, easeOutBack(p));
+  if (p >= 1 && !REDUCED) y += Math.sin(now / 600) * 4 * K;
+
+  // 그림자
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.beginPath(); ctx.ellipse(x + r * 0.15, y + r * 1.05, r * 0.8, r * 0.14, 0, 0, Math.PI * 2); ctx.fill();
+
+  var g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  g.addColorStop(0, shot.color[0]);
+  g.addColorStop(1, shot.color[1]);
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.beginPath(); ctx.ellipse(x - r * 0.38, y - r * 0.45, r * 0.26, r * 0.15, -0.6, 0, Math.PI * 2); ctx.fill();
+
+  // 이름
+  var alpha = clamp01((p - 0.25) / 0.4);
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x, y);
+  ctx.rotate((1 - e) * -0.6);
+  var size = r * 0.55;
+  var font = function (s) { return '900 ' + s + 'px "Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif'; };
+  ctx.font = font(size);
+  var w = ctx.measureText(shot.name).width;
+  if (w > r * 1.6) { size = size * r * 1.6 / w; ctx.font = font(size); }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(3, size / 7);
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.strokeText(shot.name, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(shot.name, 0, 0);
+  ctx.restore();
+}
+
+var last = performance.now();
+function frame(now) {
+  var dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  recoil = Math.max(0, recoil - 60 * U * dt);
+  placeFire();
+
+  drawSky();
+  drawHills();
+  drawBall(now);
+  drawCannon();
+  drawSmoke(dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ================= 발사 ================= */
+function fire() {
+  if (!setupEl.hidden || names.length === 0) return;
+  var name = pick();
+  if (name === null) { toast('모든 이름이 나왔어요. "↺ 다시"를 누르면 처음부터 뽑아요.'); return; }
+  var ci;
+  do { ci = Math.floor(Math.random() * BALL_COLORS.length); } while (ci === lastColor);
+  lastColor = ci;
+  count++;
+  shot = { name: name, color: BALL_COLORS[ci], start: performance.now() };
+  recoil = 18 * U;
+  flash = 0.12;
+  spawnSmoke();
+  boom();
+  addLog(count, name);
+}
+
+/* ================= 버튼과 키보드 ================= */
+$('fire').addEventListener('click', fire);
+$('btnSetup').addEventListener('click', openSetup);
+$('btnReset').addEventListener('click', function () { resetDraw(); toast('처음부터 다시 뽑아요'); });
+$('btnFull').addEventListener('click', toggleFull);
+$('btnSound').addEventListener('click', toggleSound);
+
+// 전체화면을 지원하지 않는 곳(아이폰 등)에서는 버튼을 숨김
+if (!document.fullscreenEnabled) $('btnFull').hidden = true;
+
+function toggleFull() {
+  try {
+    var p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    if (p && p.catch) p.catch(function () {});
+  } catch (e) {}
+}
+function toggleSound() {
+  soundOn = !soundOn;
+  $('btnSound').textContent = soundOn ? '🔊 소리 켬' : '🔇 소리 끔';
+}
+
+document.addEventListener('keydown', function (e) {
+  if (!setupEl.hidden) return;
+  if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); fire(); }
+  else if (e.code === 'KeyF') toggleFull();
+  else if (e.code === 'KeyM') toggleSound();
+});
+
+loadSaved();
+openSetup();
+</script>
+</body>
+</html>
